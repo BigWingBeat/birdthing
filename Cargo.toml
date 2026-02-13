@@ -5,7 +5,19 @@ edition = "2024"
 license = "Apache-2.0"
 
 [dependencies]
-bevy = "0.18"
+bevy = { version = "0.18", default-features = false, features = ["3d"] }
+# Physics
+avian3d = "0.6.0-rc.1"
+# Physics object pickup (like gravity gun)
+avian_pickup = "0.5.0-rc.1"
+# Kinematic character controller
+bevy_ahoy = "0.1.0-rc.1"
+# Input handling
+bevy_enhanced_input = "0.23"
+# Blender integration
+bevy_skein = "0.5"
+# Debug
+bevy-inspector-egui = "0.36"
 
 # These lints may be important signals about code quality, but normal Bevy code
 # commonly triggers them and the CI workflow treats them as errors, so we've
