@@ -12,12 +12,15 @@ use bevy_skein::SkeinPlugin;
 use crate::camera::{CameraController, CameraLookingAt, OrbitCamera};
 
 mod camera;
+mod capture_cursor;
 
 struct Plugins;
 
 impl PluginGroup for Plugins {
     fn build(self) -> PluginGroupBuilder {
-        PluginGroupBuilder::start::<Self>().add(camera::plugin)
+        PluginGroupBuilder::start::<Self>()
+            .add(camera::plugin)
+            .add(capture_cursor::plugin)
     }
 }
 
