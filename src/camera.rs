@@ -1,7 +1,7 @@
-use std::{f32::consts::TAU, ops::Range};
+use std::f32::consts::TAU;
 
 use avian3d::prelude::TransformEasingSystems;
-use bevy::prelude::*;
+use bevy::{math::FloatPow, prelude::*};
 use bevy_ahoy::CharacterLook;
 use bevy_enhanced_input::prelude::*;
 
@@ -13,69 +13,73 @@ pub fn plugin(app: &mut App) {
             translate_cameras.after(TransformEasingSystems::UpdateEasingTick),
         ),
     )
-    .add_observer(orbit_cameras)
+    .add_observer(rotate_cameras)
     .add_input_context::<CameraController>();
 }
 
-/// Input context for controlling a camera
+/// Input context for controlling an orbiting camera
 #[derive(Component, Reflect, Default)]
 #[reflect(Component, Default)]
 pub struct CameraController;
 
-/// Action with a `Vec2` output that orbits a camera around its look target.
+/// Action with a `Vec2` output that rotates an orbiting camera.
 /// Should typically be bound to mouse motion or an analogue stick.
 #[derive(Debug, InputAction)]
 #[action_output(Vec2)]
-pub struct OrbitCamera;
+pub struct RotateCamera;
 
-/// Action with a `Vec2` output that changes the follow distance of a camera.
+/// Action with a `Vec2` output that changes the orbit radius of an orbiting camera.
 /// Should typically be bound to mouse wheel.
 #[derive(Debug, InputAction)]
 #[action_output(Vec2)]
 pub struct ZoomCamera;
 
-/// The position in space that a camera will try to follow and look towards.
+/// Component for a camera that controls the distance at which it orbits the target
 #[derive(Component)]
-#[require(Transform)]
-#[relationship_target(relationship = CameraLookingAt)]
-pub struct CameraLookTarget(Vec<Entity>);
+pub struct CameraOrbitDistance(pub f32);
 
-/// A camera that is trying to follow and look towards the specified position in space
+/// Component for a camera that is orbiting around the position of the related entity
 #[derive(Component)]
-#[require(Transform, CameraLookParameters)]
-#[relationship(relationship_target = CameraLookTarget)]
-pub struct CameraLookingAt(Entity);
+#[require(Transform, CameraOrbitDistance(7.5))]
+#[relationship(relationship_target = BeingOrbitedByCameras)]
+pub struct CameraOrbiting(Entity);
 
-impl CameraLookingAt {
+impl CameraOrbiting {
     pub fn new(target: Entity) -> Self {
         Self(target)
     }
 }
 
-/// A component that controls how a camera behaves when trying to follow and look at a target.
+/// Component for an entity that is being orbited by one or more cameras
 #[derive(Component)]
-pub struct CameraLookParameters {
-    /// The allowed range of distances that the camera will try to stay within, relative to the target.
-    follow_distance: Range<f32>,
-    /// A relative translation that is applied to the camera position after most other calculations.
-    /// Behaves similarly to the Blender's "Orbit Around Selection" setting.
-    pivot_offset: Vec3,
-}
+#[require(Transform)]
+#[relationship_target(relationship = CameraOrbiting)]
+pub struct BeingOrbitedByCameras(Vec<Entity>);
 
-impl Default for CameraLookParameters {
-    fn default() -> Self {
-        Self {
-            follow_distance: 9.5..10.5,
-            pivot_offset: Vec3::ZERO,
-        }
+/// Component for an orbiting camera that points to an offset position for the camera to look at instead of the orbit locus.
+/// Useful for e.g. having the camera look over the shoulder of a character, rather than looking directly at their center of mass.
+#[derive(Component)]
+#[require(Transform)]
+#[relationship(relationship_target = ShoulderHintForCameras)]
+pub struct CameraShoulderHint(Entity);
+
+impl CameraShoulderHint {
+    pub fn new(target: Entity) -> Self {
+        Self(target)
     }
 }
 
+/// Component for an entity that defines the offset position for one or more orbit cameras.
+#[derive(Component)]
+#[require(Transform)]
+#[relationship_target(relationship = CameraShoulderHint)]
+pub struct ShoulderHintForCameras(Vec<Entity>);
+
 fn copy_camera_to_character_look(
-    cameras: Query<(&Transform, &CameraLookingAt), With<CameraController>>,
+    cameras: Query<(&Transform, &CameraOrbiting), With<CameraController>>,
     mut character_looks: Query<&mut CharacterLook>,
 ) {
-    for (transform, &CameraLookingAt(entity)) in cameras.iter() {
+    for (transform, &CameraOrbiting(entity)) in cameras.iter() {
         let Ok(mut character_look) = character_looks.get_mut(entity) else {
             warn_once!("Camera controller is not looking at character controller");
             continue;
@@ -85,25 +89,14 @@ fn copy_camera_to_character_look(
     }
 }
 
-fn orbit_cameras(
-    orbit: On<Fire<OrbitCamera>>,
-    mut camera: Query<(&mut Transform, &CameraLookingAt)>,
-    target: Query<&Transform, Without<CameraLookingAt>>,
-) {
-    let Ok((mut transform, &CameraLookingAt(entity))) = camera.get_mut(orbit.context) else {
-        warn!("OrbitCamera fired for entity with no Transform component");
+fn rotate_cameras(rotate: On<Fire<RotateCamera>>, mut camera: Query<&mut Transform>) {
+    let Ok(mut transform) = camera.get_mut(rotate.context) else {
+        warn!("RotateCamera fired for entity with no Transform");
         return;
     };
 
-    let Ok(target) = target.get(entity) else {
-        warn!("OrbitCamera fired for entity with invalid look target");
-        return;
-    };
-
-    let distance = transform.translation.distance(target.translation);
-
-    let delta_pitch = -orbit.value.y.to_radians();
-    let delta_yaw = -orbit.value.x.to_radians();
+    let delta_pitch = -rotate.value.y.to_radians();
+    let delta_yaw = -rotate.value.x.to_radians();
 
     let (yaw, pitch, roll) = transform.rotation.to_euler(EulerRot::YXZ);
 
@@ -113,25 +106,42 @@ fn orbit_cameras(
     // let roll = roll + delta_roll;
 
     transform.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll);
-    transform.translation = target.translation - transform.forward() * distance;
 }
 
 fn translate_cameras(
-    mut cameras: Query<(&mut Transform, &CameraLookingAt, &CameraLookParameters)>,
-    targets: Query<&Transform, Without<CameraLookingAt>>,
+    mut camera: Query<(
+        &mut Transform,
+        &CameraOrbiting,
+        &CameraOrbitDistance,
+        Option<&CameraShoulderHint>,
+    )>,
+    other_transforms: Query<&Transform, Without<CameraOrbiting>>,
 ) {
-    for (mut transform, &CameraLookingAt(entity), parameters) in cameras.iter_mut() {
-        let Ok(target) = targets.get(entity) else {
-            warn_once!("Camera has invalid look target");
-            continue;
-        };
+    for (mut transform, &CameraOrbiting(entity), CameraOrbitDistance(distance), shoulder_hint) in
+        camera.iter_mut()
+    {
+        // `BeingOrbitedByCameras` requires `Transform` so this should always succeed
+        let target = other_transforms.get(entity).unwrap();
+        // let distance = transform.translation.distance(target.translation);
 
-        let distance = (target.translation - transform.translation).dot(*transform.forward());
-        let distance = distance.clamp(
-            parameters.follow_distance.start,
-            parameters.follow_distance.end,
-        );
+        let mut shoulder_hint = shoulder_hint
+            .and_then(|&CameraShoulderHint(entity)| {
+                other_transforms
+                    .get(entity)
+                    .inspect_err(|_| {
+                        warn!("Entity has both ShoulderHintForCameras and CameraOrbiting")
+                    })
+                    .ok()
+            })
+            .map(|transform| transform.translation)
+            .unwrap_or_default();
 
-        transform.translation = target.translation - transform.forward() * distance;
+        // Offset from the shoulder hint onto the surface of the sphere with the radius of the orbit distance
+        // In other words, this ensures that this vector has length equal to the orbit distance
+        shoulder_hint.z =
+            (distance.squared() - shoulder_hint.x.squared() - shoulder_hint.y.squared()).sqrt();
+
+        let direction = transform.rotation * shoulder_hint;
+        transform.translation = target.translation + direction;
     }
 }

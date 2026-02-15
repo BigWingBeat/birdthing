@@ -1,15 +1,14 @@
 use avian3d::{PhysicsPlugins, interpolation::PhysicsInterpolationPlugin};
+use bevy::asset::AssetMetaCheck;
 use bevy::{app::PluginGroupBuilder, prelude::*, scene::SceneInstanceReady};
-use bevy::{
-    asset::AssetMetaCheck,
-    ecs::{lifecycle::HookContext, world::DeferredWorld},
-};
 use bevy_ahoy::{CharacterLook, prelude::*};
-use bevy_enhanced_input::prelude::*;
+use bevy_enhanced_input::prelude::{Press, *};
 use bevy_inspector_egui::{bevy_egui::EguiPlugin, quick::WorldInspectorPlugin};
 use bevy_skein::SkeinPlugin;
 
-use crate::camera::{CameraController, CameraLookingAt, OrbitCamera};
+use crate::camera::{
+    CameraController, CameraOrbitDistance, CameraOrbiting, CameraShoulderHint, RotateCamera,
+};
 
 mod camera;
 mod capture_cursor;
@@ -44,20 +43,35 @@ pub fn main() {
         ))
         .add_input_context::<PlayerController>()
         .add_systems(Startup, setup)
-        .add_observer(init_camera_controller)
+        .add_observer(init_player_and_camera)
         .run();
 }
 
 #[derive(Component, Reflect, Default)]
 #[reflect(Component, Default)]
 #[require(CharacterLook)]
-#[component(on_add = on_add_player_controller)]
 struct PlayerController;
 
-fn on_add_player_controller(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
-    let mut commands = world.commands();
+#[derive(Component, Reflect, Default)]
+#[reflect(Component, Default)]
+#[require(Transform)]
+struct SceneCameraShoulderHint;
 
-    commands.entity(entity).insert((
+fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
+    commands.spawn((
+        Name::new("scene root"),
+        SceneRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset("scene.glb"))),
+    ));
+}
+
+/// The order that scene entities are spawned in is inconsistent, so for relationships we need to wait until everything has been spawned
+fn init_player_and_camera(
+    _: On<SceneInstanceReady>,
+    mut commands: Commands,
+    player_controller: Single<(Entity, &Transform), With<PlayerController>>,
+    shoulder_hint: Option<Single<Entity, With<SceneCameraShoulderHint>>>,
+) {
+    commands.entity(player_controller.0).insert((
         CharacterController::default(),
         actions!(PlayerController[
             (
@@ -78,21 +92,22 @@ fn on_add_player_controller(mut world: DeferredWorld, HookContext { entity, .. }
             ),
         ]),
     ));
-}
 
-/// The order that scene entities are spawned in is inconsistent, so for relationships we need to wait until everything has been spawned
-fn init_camera_controller(
-    _: On<SceneInstanceReady>,
-    mut commands: Commands,
-    camera_controller: Single<Entity, With<CameraController>>,
-    player_controller: Single<Entity, With<PlayerController>>,
-) {
-    commands.entity(*camera_controller).insert((
-        CameraLookingAt::new(*player_controller),
+    let orbit_distance = 7.5;
+
+    let mut transform = *player_controller.1;
+    transform.translation += transform.back() * orbit_distance;
+
+    let mut camera = commands.spawn((
+        transform,
+        Camera3d::default(),
+        CameraOrbiting::new(player_controller.0),
+        CameraOrbitDistance(orbit_distance),
+        CameraController,
         actions!(
             CameraController[
                 (
-                    Action::<OrbitCamera>::new(),
+                    Action::<RotateCamera>::new(),
                     Bindings::spawn((
                         Spawn((Binding::mouse_motion(), Scale::splat(0.07))),
                         Axial::right_stick().with((Scale::splat(4.0), DeadZone::default())),
@@ -101,11 +116,9 @@ fn init_camera_controller(
             ]
         ),
     ));
-}
 
-fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
-    commands.spawn((
-        Name::new("scene root"),
-        SceneRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset("scene.glb"))),
-    ));
+    if let Some(shoulder_hint) = shoulder_hint {
+        info!("Shoulder hint exists");
+        camera.insert(CameraShoulderHint::new(*shoulder_hint));
+    }
 }
