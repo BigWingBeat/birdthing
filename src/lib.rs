@@ -7,7 +7,8 @@ use bevy_inspector_egui::{bevy_egui::EguiPlugin, quick::WorldInspectorPlugin};
 use bevy_skein::SkeinPlugin;
 
 use crate::camera::{
-    CameraController, CameraOrbitDistance, CameraOrbiting, CameraShoulderHint, RotateCamera,
+    CameraController, CameraOrbitConfig, CameraOrbiting, CameraShoulderHint, RotateCamera,
+    ZoomCamera,
 };
 
 mod camera;
@@ -102,7 +103,10 @@ fn init_player_and_camera(
         transform,
         Camera3d::default(),
         CameraOrbiting::new(player_controller.0),
-        CameraOrbitDistance(orbit_distance),
+        CameraOrbitConfig {
+            distance: orbit_distance,
+            ..default()
+        },
         CameraController,
         actions!(
             CameraController[
@@ -113,6 +117,12 @@ fn init_player_and_camera(
                         Axial::right_stick().with((Scale::splat(4.0), DeadZone::default())),
                     ))
                 ),
+                (
+                    Action::<ZoomCamera>::new(),
+                    Bindings::spawn((
+                        Spawn((Binding::mouse_wheel(), Scale::splat(1.0))),
+                    )),
+                )
             ]
         ),
     ));
