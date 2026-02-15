@@ -67,7 +67,7 @@ impl CameraOrbitConfig {
 
 impl Default for CameraOrbitConfig {
     fn default() -> Self {
-        Self::new(0.05, 20.0, 7.5, 3.0..50.0)
+        Self::new(0.05, 20.0, 7.5, 0.0..50.0)
     }
 }
 
@@ -136,11 +136,23 @@ fn copy_camera_to_character_look(
     }
 }
 
-fn zoom_cameras(zoom: On<Fire<ZoomCamera>>, mut camera: Query<&mut CameraOrbitConfig>) {
-    let Ok(mut config) = camera.get_mut(zoom.context) else {
+fn zoom_cameras(
+    zoom: On<Fire<ZoomCamera>>,
+    mut camera: Query<(&mut CameraOrbitConfig, Option<&CameraShoulderHint>)>,
+    shoulder_hint_transform: Query<&Transform>,
+) {
+    let Ok((mut config, shoulder_hint)) = camera.get_mut(zoom.context) else {
         warn!("ZoomCamera fired for entity with no CameraOrbitDistance");
         return;
     };
+
+    if let Some(shoulder_hint) = shoulder_hint {
+        // ShoulderHintForCameras requires Transform so this should always succeed
+        let shoulder_hint = shoulder_hint_transform.get(shoulder_hint.0).unwrap();
+        // Trying to go closer than this causes issues, so prevent that from happening
+        let min_distance = shoulder_hint.translation.length().next_up();
+        config.distance_clamp.start = config.distance_clamp.start.max(min_distance);
+    }
 
     let delta = zoom.value.y;
     config.distance = (config.distance * (config.percent + 1.0).powf(-delta))
