@@ -81,21 +81,33 @@ fn process_input(
     mut controllers: Query<(
         &AccumulatedInput,
         &Transform,
-        &mut LinearVelocity,
+        Forces,
+        &ColliderMassProperties,
         Option<&CharacterLookHint>,
     )>,
     look_hint_transform: Query<&Transform>,
 ) {
-    for (input, transform, mut velocity, look_hint) in controllers.iter_mut() {
+    for (input, transform, mut forces, mass, look_hint) in controllers.iter_mut() {
         // `LookHintForCharacters` requires `Transform` so this unwrap should always succeed
         let look_hint = look_hint
             .map(|entity| look_hint_transform.get(entity.0).unwrap())
             .unwrap_or(transform);
         let direction = Vec3::new(input.walk.x, 0.0, -input.walk.y);
         let direction = look_hint.rotation * direction;
-        let direction = direction.xz().normalize_or_zero();
+        let direction = direction.xz();
+        let speed = 8.0;
+        let target = direction.normalize_or_zero() * speed;
 
-        velocity.x = direction.x * 3.0;
-        velocity.z = direction.y * 3.0;
+        let current = forces.linear_velocity().xz();
+
+        let delta = (target - current).normalize_or_zero() * speed;
+
+        // Time in seconds to go from current velocity to target velocity
+        let accel_time = 0.2;
+
+        let accel = delta / accel_time;
+        let force = accel * mass.mass;
+
+        forces.apply_local_force(Vec3::new(force.x, 0.0, force.y));
     }
 }
