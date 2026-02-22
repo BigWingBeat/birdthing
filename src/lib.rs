@@ -1,18 +1,23 @@
 use avian3d::{PhysicsPlugins, interpolation::PhysicsInterpolationPlugin};
 use bevy::asset::AssetMetaCheck;
 use bevy::{app::PluginGroupBuilder, prelude::*, scene::SceneInstanceReady};
-use bevy_ahoy::{CharacterLook, prelude::*};
 use bevy_enhanced_input::prelude::{Press, *};
 use bevy_inspector_egui::{bevy_egui::EguiPlugin, quick::WorldInspectorPlugin};
 use bevy_skein::SkeinPlugin;
 
-use crate::camera::{
+use crate::{
+    camera::{
     CameraController, CameraOrbitConfig, CameraOrbiting, CameraShoulderHint, RotateCamera,
     ZoomCamera,
+    },
+    character_controller::{
+        CharacterController, Crouch, DropObject, Jump, PullObject, ThrowObject, Walk,
+    },
 };
 
 mod camera;
 mod capture_cursor;
+mod character_controller;
 
 struct Plugins;
 
@@ -21,6 +26,7 @@ impl PluginGroup for Plugins {
         PluginGroupBuilder::start::<Self>()
             .add(camera::plugin)
             .add(capture_cursor::plugin)
+            .add(character_controller::plugin)
     }
 }
 
@@ -39,7 +45,6 @@ pub fn main() {
             EnhancedInputPlugin,
             SkeinPlugin::default(),
             PhysicsPlugins::default().set(PhysicsInterpolationPlugin::interpolate_all()),
-            AhoyPlugins::default(),
             Plugins,
         ))
         .add_input_context::<PlayerController>()
@@ -50,7 +55,8 @@ pub fn main() {
 
 #[derive(Component, Reflect, Default)]
 #[reflect(Component, Default)]
-#[require(CharacterLook)]
+// #[require(CharacterLook)]
+#[require(CharacterController)]
 struct PlayerController;
 
 #[derive(Component, Reflect, Default)]
@@ -73,10 +79,24 @@ fn init_player_and_camera(
     shoulder_hint: Option<Single<Entity, With<SceneCameraShoulderHint>>>,
 ) {
     commands.entity(player_controller.0).insert((
-        CharacterController::default(),
+        // PickupConfig {
+        // prop_filter: SpatialQueryFilter::from_mask(CollisionLayer::Prop),
+        // actor_filter: SpatialQueryFilter::from_mask(CollisionLayer::Player),
+        // obstacle_filter: SpatialQueryFilter::from_mask(CollisionLayer::Default),
+        // hold: PickupHoldConfig {
+        //     preferred_distance: 0.9,
+        //     linear_velocity_easing: 0.8,
+        //     ..default()
+        // },
+        // pull: PickupPullConfig {
+        //     max_prop_mass: 1000.0,
+        //     ..default()
+        // },
+        //     ..default()
+        // },
         actions!(PlayerController[
             (
-                Action::<Movement>::new(),
+                Action::<Walk>::new(),
                 DeadZone::default(),
                 Bindings::spawn((
                     Cardinal::wasd_keys(),

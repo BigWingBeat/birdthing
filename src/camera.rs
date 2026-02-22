@@ -6,14 +6,13 @@ use bevy::{
     math::FloatPow,
     prelude::*,
 };
-use bevy_ahoy::CharacterLook;
 use bevy_enhanced_input::prelude::*;
 
 pub fn plugin(app: &mut App) {
     app.add_systems(
         RunFixedMainLoop,
         (
-            copy_camera_to_character_look.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+            // copy_camera_to_character_look.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
             (translate_cameras, smooth_zoom_cameras)
                 .after(TransformEasingSystems::UpdateEasingTick),
         ),
@@ -122,19 +121,19 @@ impl CameraShoulderHint {
 #[relationship_target(relationship = CameraShoulderHint)]
 pub struct ShoulderHintForCameras(Vec<Entity>);
 
-fn copy_camera_to_character_look(
-    cameras: Query<(&Transform, &CameraOrbiting), With<CameraController>>,
-    mut character_looks: Query<&mut CharacterLook>,
-) {
-    for (transform, &CameraOrbiting(entity)) in cameras.iter() {
-        let Ok(mut character_look) = character_looks.get_mut(entity) else {
-            warn_once!("Camera controller is not looking at character controller");
-            continue;
-        };
+// fn copy_camera_to_character_look(
+//     cameras: Query<(&Transform, &CameraOrbiting), With<CameraController>>,
+//     mut character_looks: Query<&mut CharacterLook>,
+// ) {
+//     for (transform, &CameraOrbiting(entity)) in cameras.iter() {
+//         let Ok(mut character_look) = character_looks.get_mut(entity) else {
+//             warn_once!("Camera controller is not looking at character controller");
+//             continue;
+//         };
 
-        *character_look = CharacterLook::from_quat(transform.rotation);
-    }
-}
+//         *character_look = CharacterLook::from_quat(transform.rotation);
+//     }
+// }
 
 fn zoom_cameras(
     zoom: On<Fire<ZoomCamera>>,
