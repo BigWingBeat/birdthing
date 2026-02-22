@@ -11,7 +11,8 @@ use crate::{
     ZoomCamera,
     },
     character_controller::{
-        CharacterController, Crouch, DropObject, Jump, PullObject, ThrowObject, Walk,
+        CharacterController, CharacterLookHint, Crouch, DropObject, Jump, PullObject, ThrowObject,
+        Walk,
     },
 };
 
@@ -78,7 +79,47 @@ fn init_player_and_camera(
     player_controller: Single<(Entity, &Transform), With<PlayerController>>,
     shoulder_hint: Option<Single<Entity, With<SceneCameraShoulderHint>>>,
 ) {
+    let orbit_distance = 7.5;
+
+    let mut camera = *player_controller.1;
+    camera.translation += camera.back() * orbit_distance;
+
+    let mut camera = commands.spawn((
+        camera,
+        Camera3d::default(),
+        CameraOrbiting::new(player_controller.0),
+        CameraOrbitConfig {
+            distance: orbit_distance,
+            ..default()
+        },
+        CameraController,
+        actions!(
+            CameraController[
+                (
+                    Action::<RotateCamera>::new(),
+                    Bindings::spawn((
+                        Spawn((Binding::mouse_motion(), Scale::splat(0.07))),
+                        Axial::right_stick().with((Scale::splat(4.0), DeadZone::default())),
+                    ))
+                ),
+                (
+                    Action::<ZoomCamera>::new(),
+                    Bindings::spawn((
+                        Spawn((Binding::mouse_wheel(), Scale::splat(1.0))),
+                    )),
+                )
+            ]
+        ),
+    ));
+
+    if let Some(shoulder_hint) = shoulder_hint {
+        info!("Shoulder hint exists");
+        camera.insert(CameraShoulderHint::new(*shoulder_hint));
+    }
+
+    let camera = camera.id();
     commands.entity(player_controller.0).insert((
+        CharacterLookHint::new(camera),
         // PickupConfig {
         // prop_filter: SpatialQueryFilter::from_mask(CollisionLayer::Prop),
         // actor_filter: SpatialQueryFilter::from_mask(CollisionLayer::Player),
@@ -113,42 +154,4 @@ fn init_player_and_camera(
             ),
         ]),
     ));
-
-    let orbit_distance = 7.5;
-
-    let mut transform = *player_controller.1;
-    transform.translation += transform.back() * orbit_distance;
-
-    let mut camera = commands.spawn((
-        transform,
-        Camera3d::default(),
-        CameraOrbiting::new(player_controller.0),
-        CameraOrbitConfig {
-            distance: orbit_distance,
-            ..default()
-        },
-        CameraController,
-        actions!(
-            CameraController[
-                (
-                    Action::<RotateCamera>::new(),
-                    Bindings::spawn((
-                        Spawn((Binding::mouse_motion(), Scale::splat(0.07))),
-                        Axial::right_stick().with((Scale::splat(4.0), DeadZone::default())),
-                    ))
-                ),
-                (
-                    Action::<ZoomCamera>::new(),
-                    Bindings::spawn((
-                        Spawn((Binding::mouse_wheel(), Scale::splat(1.0))),
-                    )),
-                )
-            ]
-        ),
-    ));
-
-    if let Some(shoulder_hint) = shoulder_hint {
-        info!("Shoulder hint exists");
-        camera.insert(CameraShoulderHint::new(*shoulder_hint));
-    }
 }
