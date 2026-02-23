@@ -2,6 +2,10 @@ use avian3d::prelude::*;
 use bevy::{prelude::*, scene::SceneInstanceReady};
 use bevy_enhanced_input::prelude::*;
 
+use crate::character_controller::joint::CharacterLegConstraint;
+
+mod joint;
+
 #[derive(Component, Default)]
 #[require(AccumulatedInput, RigidBody::Dynamic)]
 pub struct CharacterController;
@@ -87,7 +91,8 @@ struct AccumulatedInput {
 }
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(FixedUpdate, process_input)
+    app.add_plugins(joint::plugin)
+        .add_systems(FixedUpdate, process_input)
         .add_observer(join_bodies_and_feet)
         .add_observer(accumulate_walk)
         .add_observer(cease_walk);
@@ -112,15 +117,17 @@ fn join_bodies_and_feet(
                 commands.entity(foot).insert(FootOf::new(body));
                 commands.spawn((
                     Leg,
-                    PrismaticJoint::new(body, foot)
-                        .with_slider_axis(Vec3::NEG_Y)
-                        .with_limits(0.0, 3.0)
-                        .with_align_compliance(0.5)
-                        .with_motor(
-                            LinearMotor::default()
-                                .with_max_force(2.0)
-                                .with_target_position(1.25),
-                        ),
+                    CharacterLegConstraint::new(body, foot, 1.5, 0.1),
+                    DistanceJoint::new(body, foot).with_limits(0.0, 3.0),
+                    // PrismaticJoint::new(body, foot)
+                    //     .with_slider_axis(Vec3::NEG_Y)
+                    //     .with_limits(0.0, 3.0)
+                    //     .with_limit_compliance(10.0),
+                    // .with_motor(
+                    //     LinearMotor::default()
+                    //         .with_max_force(2.0)
+                    //         .with_target_position(1.25),
+                    // ),
                 ));
                 found_body = true;
             }
