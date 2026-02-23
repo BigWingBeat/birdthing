@@ -1,10 +1,41 @@
 use avian3d::prelude::*;
-use bevy::prelude::*;
+use bevy::{prelude::*, scene::SceneInstanceReady};
 use bevy_enhanced_input::prelude::*;
 
 #[derive(Component, Default)]
-#[require(AccumulatedInput, RigidBody::Dynamic, LockedAxes::ROTATION_LOCKED)]
+#[require(AccumulatedInput, RigidBody::Dynamic)]
 pub struct CharacterController;
+
+/// Marker component for central body of a character.
+/// Feet are related by being added as siblings of the body to a mutual parent entity
+#[derive(Component, Default, Reflect)]
+#[reflect(Component, Default)]
+pub struct Body;
+
+/// Marker component for a foot of a character
+/// Bodies are related by being added as siblings of the feet to a mutual parent entity
+#[derive(Component, Default, Reflect)]
+#[reflect(Component, Default)]
+pub struct Foot;
+
+/// Relationship for a body that points to sibling feet
+#[derive(Component)]
+#[relationship_target(relationship = FootOf)]
+struct Feet(Vec<Entity>);
+
+/// Relationship for a foot that points to the sibling body
+#[derive(Component)]
+#[relationship(relationship_target = Feet)]
+struct FootOf(Entity);
+
+impl FootOf {
+    pub fn new(target: Entity) -> Self {
+        Self(target)
+    }
+}
+
+#[derive(Component)]
+struct Leg;
 
 #[derive(Debug, InputAction)]
 #[action_output(Vec2)]
@@ -57,8 +88,48 @@ struct AccumulatedInput {
 
 pub fn plugin(app: &mut App) {
     app.add_systems(FixedUpdate, process_input)
+        .add_observer(join_bodies_and_feet)
         .add_observer(accumulate_walk)
         .add_observer(cease_walk);
+}
+
+fn join_bodies_and_feet(
+    _: On<SceneInstanceReady>,
+    mut commands: Commands,
+    bodies: Query<Entity, With<Body>>,
+    feet: Query<Entity, With<Foot>>,
+    siblings: Query<(Option<&ChildOf>, Option<&Children>)>,
+) {
+    for foot in feet.iter() {
+        let mut found_body = false;
+        for sibling in siblings.iter_siblings(foot) {
+            if let Ok(body) = bodies.get(sibling) {
+                if found_body {
+                    warn!("Foot has multiple sibling bodies");
+                } else {
+                    info!("found foot and body");
+                }
+                commands.entity(foot).insert(FootOf::new(body));
+                commands.spawn((
+                    Leg,
+                    PrismaticJoint::new(body, foot)
+                        .with_slider_axis(Vec3::NEG_Y)
+                        .with_limits(0.0, 3.0)
+                        .with_align_compliance(0.5)
+                        .with_motor(
+                            LinearMotor::default()
+                                .with_max_force(2.0)
+                                .with_target_position(1.25),
+                        ),
+                ));
+                found_body = true;
+            }
+        }
+
+        if !found_body {
+            warn!("Foot doesn't have any sibling bodies");
+        }
+    }
 }
 
 fn accumulate_walk(walk: On<Fire<Walk>>, mut accumulator: Query<&mut AccumulatedInput>) {
@@ -88,26 +159,30 @@ fn process_input(
     look_hint_transform: Query<&Transform>,
 ) {
     for (input, transform, mut forces, mass, look_hint) in controllers.iter_mut() {
+        if input.walk.length_squared() <= f32::EPSILON {
+            continue;
+        }
+
         // `LookHintForCharacters` requires `Transform` so this unwrap should always succeed
         let look_hint = look_hint
             .map(|entity| look_hint_transform.get(entity.0).unwrap())
             .unwrap_or(transform);
-        let direction = Vec3::new(input.walk.x, 0.0, -input.walk.y);
-        let direction = look_hint.rotation * direction;
-        let direction = direction.xz();
+        let input = Vec3::new(input.walk.x, 0.0, -input.walk.y);
+        let (angle, _, _) = look_hint.rotation.to_euler(EulerRot::YXZ);
+        let direction = input.rotate_y(angle);
+
         let speed = 8.0;
         let target = direction.normalize_or_zero() * speed;
 
-        let current = forces.linear_velocity().xz();
+        let current = forces.linear_velocity().with_y(0.0);
 
         let delta = (target - current).normalize_or_zero() * speed;
 
         // Time in seconds to go from current velocity to target velocity
         let accel_time = 0.2;
-
         let accel = delta / accel_time;
         let force = accel * mass.mass;
 
-        forces.apply_local_force(Vec3::new(force.x, 0.0, force.y));
+        forces.apply_force(force);
     }
 }
