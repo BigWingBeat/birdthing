@@ -40,6 +40,8 @@ pub struct CharacterLegConstraintSolverData {
     /// The world-space vector from the center of mass of body 1
     /// to the center of mass of body 2.
     center_difference: Vec3,
+    /// The rotation difference between the two bodies.
+    rotation_difference: Quat,
 }
 
 impl XpbdConstraintSolverData for CharacterLegConstraintSolverData {}
@@ -71,12 +73,16 @@ impl XpbdConstraint<2> for CharacterLegConstraint {
         bodies: [&RigidBodyQueryReadOnlyItem; 2],
         solver_data: &mut CharacterLegConstraintSolverData,
     ) {
-        let [body1, body2] = bodies;
+        let [body, foot] = bodies;
 
         // Prepare the base center difference.
         // The solver will compute the updated version based on the position deltas of the bodies.
-        solver_data.center_difference = (body2.position.0 - body1.position.0)
-            + (body2.rotation * body2.center_of_mass.0 - body1.rotation * body1.center_of_mass.0);
+        solver_data.center_difference = (foot.position.0 - body.position.0)
+            + (foot.rotation * foot.center_of_mass.0 - body.rotation * body.center_of_mass.0);
+
+        // Prepare the base rotation difference.
+        // solver_data.rotation_difference = body.rotation.0 * foot.rotation.0.inverse();
+        solver_data.rotation_difference = body.rotation.0;
     }
 
     // This method is called by the solver to actually solve the constraint.
@@ -85,6 +91,53 @@ impl XpbdConstraint<2> for CharacterLegConstraint {
     // To compute up-to-date positional information, we apply the position and rotation deltas to the
     // pre-step data computed in the `prepare` method.
     fn solve(
+        &mut self,
+        bodies: [&mut SolverBody; 2],
+        inertias: [&SolverBodyInertia; 2],
+        solver_data: &mut CharacterLegConstraintSolverData,
+        dt: f32,
+    ) {
+        let [body, foot] = bodies;
+        self.solve_angular([body, foot], inertias, solver_data, dt);
+        self.solve_position([body, foot], inertias, solver_data, dt);
+    }
+}
+
+impl CharacterLegConstraint {
+    fn solve_angular(
+        &mut self,
+        bodies: [&mut SolverBody; 2],
+        inertias: [&SolverBodyInertia; 2],
+        solver_data: &mut CharacterLegConstraintSolverData,
+        dt: f32,
+    ) {
+        let [body, foot] = bodies;
+        let [inertia_body, inertia_foot] = inertias;
+
+        let inv_inertia_body = inertia_body.effective_inv_angular_inertia();
+        let inv_inertia_foot = inertia_foot.effective_inv_angular_inertia();
+
+        // let difference = -2.0
+        //     * (solver_data.rotation_difference
+        //         * body.delta_rotation.0
+        //         * foot.delta_rotation.0.inverse())
+        //     .xyz();
+        let difference = body.delta_rotation.0 * solver_data.rotation_difference;
+        let difference = Vec3::Y.cross(difference * Vec3::NEG_Y);
+
+        self.align_orientation(
+            body,
+            foot,
+            inv_inertia_body,
+            inv_inertia_foot,
+            difference,
+            0.0,
+            self.compliance,
+            dt,
+        );
+    }
+
+    fn solve_position(
         &mut self,
         bodies: [&mut SolverBody; 2],
         inertias: [&SolverBodyInertia; 2],
