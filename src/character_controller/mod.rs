@@ -93,12 +93,11 @@ struct AccumulatedInput {
 pub fn plugin(app: &mut App) {
     app.add_plugins(joint::plugin)
         .add_systems(FixedUpdate, process_input)
-        .add_observer(join_bodies_and_feet)
         .add_observer(accumulate_walk)
         .add_observer(cease_walk);
 }
 
-fn join_bodies_and_feet(
+pub fn join_bodies_and_feet(
     _: On<SceneInstanceReady>,
     mut commands: Commands,
     bodies: Query<Entity, With<Body>>,

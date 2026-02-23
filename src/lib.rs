@@ -1,4 +1,8 @@
-use avian3d::{PhysicsPlugins, interpolation::PhysicsInterpolationPlugin};
+use avian3d::{
+    PhysicsPlugins,
+    interpolation::PhysicsInterpolationPlugin,
+    prelude::{Physics, PhysicsTime},
+};
 use bevy::asset::AssetMetaCheck;
 use bevy::{app::PluginGroupBuilder, prelude::*, scene::SceneInstanceReady};
 use bevy_enhanced_input::prelude::{Press, *};
@@ -12,7 +16,7 @@ use crate::{
     },
     character_controller::{
         CharacterController, CharacterLookHint, Crouch, DropObject, Jump, PullObject, ThrowObject,
-        Walk,
+        Walk, join_bodies_and_feet,
     },
 };
 
@@ -49,8 +53,8 @@ pub fn main() {
             Plugins,
         ))
         .add_input_context::<PlayerController>()
-        .add_systems(Startup, setup)
-        .add_observer(init_player_and_camera)
+        .add_systems(Startup, (pause_physics, spawn_level))
+        .add_observer(spawn_player)
         .run();
 }
 
@@ -63,22 +67,56 @@ struct PlayerController;
 #[derive(Component, Reflect, Default)]
 #[reflect(Component, Default)]
 #[require(Transform)]
+struct ScenePlayerSpawnRoot;
+
+#[derive(Component, Reflect, Default)]
+#[reflect(Component, Default)]
+#[require(Transform)]
 struct SceneCameraShoulderHint;
 
-fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
+/// Scenes take a bit of time to fully load in, physics can progress during that time and cause issues
+fn pause_physics(mut time: ResMut<Time<Physics>>) {
+    time.pause();
+}
+
+fn spawn_level(mut commands: Commands, asset_server: Res<AssetServer>) {
     commands.spawn((
         Name::new("scene root"),
         SceneRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset("scene.glb"))),
     ));
 }
 
-/// The order that scene entities are spawned in is inconsistent, so for relationships we need to wait until everything has been spawned
+fn spawn_player(
+    spawn: On<Add, ScenePlayerSpawnRoot>,
+    mut commands: Commands,
+    transform: Query<&Transform>,
+    asset_server: Res<AssetServer>,
+) {
+    // `ScenePlayerSpawnRoot` requires `Transform` so this unwrap should always succeed
+    let &transform = transform.get(spawn.entity).unwrap();
+    commands
+        .spawn((
+            Name::new("player root"),
+            transform,
+            SceneRoot(
+                asset_server.load(GltfAssetLabel::Scene(0).from_asset("player_character.glb")),
+            ),
+        ))
+        // The order that scene entities are spawned in is inconsistent, so for relationships we need to wait until everything has been spawned
+        .observe(join_bodies_and_feet)
+        .observe(init_player_and_camera);
+}
+
 fn init_player_and_camera(
     _: On<SceneInstanceReady>,
     mut commands: Commands,
     player_controller: Single<(Entity, &Transform), With<PlayerController>>,
     shoulder_hint: Option<Single<Entity, With<SceneCameraShoulderHint>>>,
+    mut time: ResMut<Time<Physics>>,
 ) {
+    // After this observer runs the player has been fully set up and spawned, so resuming physics simulation should be safe
+    time.unpause();
+
     let orbit_distance = 7.5;
 
     let mut camera = *player_controller.1;
@@ -113,7 +151,6 @@ fn init_player_and_camera(
     ));
 
     if let Some(shoulder_hint) = shoulder_hint {
-        info!("Shoulder hint exists");
         camera.insert(CameraShoulderHint::new(*shoulder_hint));
     }
 
