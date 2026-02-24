@@ -5,10 +5,11 @@ use avian3d::{
             solver_body::{SolverBody, SolverBodyInertia},
             xpbd::{
                 AngularConstraint, PositionConstraint, XpbdConstraint, XpbdConstraintSolverData,
-                XpbdSolverSystems, compute_lagrange_update, prepare_xpbd_joint, solve_xpbd_joint,
+                XpbdSolverSystems, prepare_xpbd_joint, solve_xpbd_joint,
             },
         },
     },
+    math::TAU,
     prelude::*,
 };
 use bevy::{ecs::entity::MapEntities, prelude::*};
@@ -28,36 +29,28 @@ pub fn plugin(app: &mut App) {
 #[derive(Component)]
 #[require(CharacterLegConstraintSolverData)]
 pub struct CharacterLegConstraint {
-    body: Entity,
-    foot: Entity,
-    rest_distance: f32,
-    compliance: f32,
+    pub body: Entity,
+    pub foot: Entity,
+    /// `m`
+    pub rest_distance: f32,
+    pub motor: MotorModel,
+    /// `N`
+    pub max_force: f32,
+    /// `m * N`
+    pub max_torque: f32,
 }
 
-/// Solver data for the [`CenterDistanceConstraint`].
-#[derive(Component, Default)]
+/// Solver data for the [`CharacterLegConstraint`].
+#[derive(Component, Default, Debug)]
 pub struct CharacterLegConstraintSolverData {
-    /// The world-space vector from the center of mass of body 1
-    /// to the center of mass of body 2.
+    /// The world-space vector from the center of mass of the body
+    /// to the center of mass of the foot
     center_difference: Vec3,
-    /// The rotation difference between the two bodies.
-    rotation_difference: Quat,
+    /// The rotation of the body
+    body_rotation: Quat,
 }
 
 impl XpbdConstraintSolverData for CharacterLegConstraintSolverData {}
-
-impl CharacterLegConstraint {
-    /// Creates a new [`CenterDistanceConstraint`] with the given entities and rest distance.
-    /// The compliance is set to `0.0` by default.
-    pub const fn new(body: Entity, foot: Entity, rest_distance: f32, compliance: f32) -> Self {
-        Self {
-            body,
-            foot,
-            rest_distance,
-            compliance,
-        }
-    }
-}
 
 impl EntityConstraint<2> for CharacterLegConstraint {
     fn entities(&self) -> [Entity; 2] {
@@ -82,7 +75,7 @@ impl XpbdConstraint<2> for CharacterLegConstraint {
 
         // Prepare the base rotation difference.
         // solver_data.rotation_difference = body.rotation.0 * foot.rotation.0.inverse();
-        solver_data.rotation_difference = body.rotation.0;
+        solver_data.body_rotation = body.rotation.0;
     }
 
     // This method is called by the solver to actually solve the constraint.
@@ -122,18 +115,46 @@ impl CharacterLegConstraint {
         //         * body.delta_rotation.0
         //         * foot.delta_rotation.0.inverse())
         //     .xyz();
-        let difference = body.delta_rotation.0 * solver_data.rotation_difference;
-        let difference = Vec3::Y.cross(difference * Vec3::NEG_Y);
 
-        self.align_orientation(
+        // Try to stay vertically upright
+        let rotation = body.delta_rotation.0 * solver_data.body_rotation;
+        let difference = Vec3::Y.cross(rotation * Vec3::Y);
+
+        // From here we effectively inline `AngularConstraint::align_orientation` as we need to replace its
+        // `compute_lagrange_update` method call with our own `compute_motor_lagrange_update` method
+        let Some((axis, angle)) = extract_axis_angle(difference) else {
+            return;
+        };
+
+        // Compute generalized inverse masses
+        let w_body =
+            AngularConstraint::compute_generalized_inverse_mass(self, inv_inertia_body, axis);
+        let w_foot =
+            AngularConstraint::compute_generalized_inverse_mass(self, inv_inertia_foot, axis);
+
+        // Wrap position error to [-PI, PI] for shortest path rotation.
+        // let raw_error = motor.target_position - current_angle;
+        // let position_error = (raw_error + PI).rem_euclid(TAU) - PI;
+
+        let Some(delta_lagrange) = compute_motor_lagrange_update(
+            &self.motor,
+            angle,
+            0.0,
+            self.max_torque,
+            w_body + w_foot,
+            dt,
+        ) else {
+            return;
+        };
+
+        // Provided method from the `AngularConstraint` trait
+        self.apply_angular_lagrange_update(
             body,
             foot,
             inv_inertia_body,
             inv_inertia_foot,
-            difference,
-            0.0,
-            self.compliance,
-            dt,
+            delta_lagrange,
+            axis,
         );
     }
 
@@ -159,34 +180,12 @@ impl CharacterLegConstraint {
             foot.delta_position - body.delta_position + solver_data.center_difference;
 
         // Try to stay vertically upright
-        let mut total_correction = Vec3::ZERO;
-        let limiter = DistanceLimit::new(self.rest_distance, f32::MAX);
-        total_correction += limiter.compute_correction_along_axis(center_difference, Vec3::NEG_Y);
-        let limiter = DistanceLimit::ZERO;
-        total_correction += limiter.compute_correction_along_axis(center_difference, Vec3::X);
-        total_correction += limiter.compute_correction_along_axis(center_difference, Vec3::Z);
+        let mut total_correction = center_difference;
+        total_correction.y = (total_correction.y + self.rest_distance).max(0.0);
 
-        // The current separation distance
-        // let distance = center_difference.length();
-
-        // The value of the constraint function. When this is zero, the constraint is satisfied,
-        // and the distance between the bodies is the rest length.
-        // let c = distance - self.rest_distance;
-        let c = total_correction.length();
-
-        // Avoid division by zero and unnecessary computation.
-        // if distance <= 0.0 || c == 0.0 {
-        //     return;
-        // }
-
-        if c <= f32::EPSILON {
+        let Some((axis, magnitude)) = extract_axis_angle(total_correction) else {
             return;
-        }
-
-        // The opposite of the normalized center difference.
-        // This is the gradient of the constraint function.
-        // let force_direction = -center_difference / distance;
-        let force_direction = total_correction / c;
+        };
 
         // The world-space anchor points relative to the centers of mass of the bodies.
         // In this case, the offset from the center of mass is just zero.
@@ -195,40 +194,113 @@ impl CharacterLegConstraint {
 
         // Compute generalized inverse masses (method from PositionConstraint).
         // In this case, the offset from the center of mass is zero.
-        let w1 = PositionConstraint::compute_generalized_inverse_mass(
+        let w_body = PositionConstraint::compute_generalized_inverse_mass(
             self,
             inv_mass_body.max_element(),
             inv_angular_inertia_body,
             r1,
-            force_direction,
+            axis,
         );
-        let w2 = PositionConstraint::compute_generalized_inverse_mass(
+        let w_foot = PositionConstraint::compute_generalized_inverse_mass(
             self,
             inv_mass_foot.max_element(),
             inv_angular_inertia_foot,
             r2,
-            force_direction,
+            axis,
         );
 
         // Compute the Lagrange multiplier update, essentially the signed magnitude of the correction.
-        let lagrange = 0.0;
-        let force_magnitude = compute_lagrange_update(lagrange, c, &[w1, w2], self.compliance, dt);
+        let Some(delta_lagrange) = compute_motor_lagrange_update(
+            &self.motor,
+            magnitude,
+            0.0,
+            self.max_force,
+            w_body + w_foot,
+            dt,
+        ) else {
+            return;
+        };
 
         // Compute the positional impulse.
-        let impulse = force_magnitude * force_direction;
+        let impulse = delta_lagrange * axis;
 
         // Apply the positional correction (method from PositionConstraint).
         self.apply_positional_impulse(body, foot, body_inertia, foot_inertia, impulse, r1, r2);
     }
 }
 
-impl PositionConstraint for CharacterLegConstraint {}
-
 impl AngularConstraint for CharacterLegConstraint {}
+
+impl PositionConstraint for CharacterLegConstraint {}
 
 impl MapEntities for CharacterLegConstraint {
     fn map_entities<M: EntityMapper>(&mut self, entity_mapper: &mut M) {
         self.body = entity_mapper.get_mapped(self.body);
         self.foot = entity_mapper.get_mapped(self.foot);
     }
+}
+
+/// The same as `Vec3::normalize_and_length()`, but returns `None` on close-to-zero-length vectors instead of a default value
+fn extract_axis_angle(axis_angle: Vec3) -> Option<(Vec3, f32)> {
+    let angle = axis_angle.length();
+    if angle <= f32::EPSILON {
+        return None;
+    }
+    let axis = axis_angle / angle;
+    Some((axis, angle))
+}
+
+/// Works for both angular and linear motors.
+///
+/// If you don't want the motor to drive both the position and velocity, the error for the free one should be set to 0.
+///
+/// `w_sum` is the sum of the generalized inverse masses of the involved bodies.
+///
+/// Returns the `delta_lagrange`, which is the change in magnitude of the impulse vector along whatever axis the motor should drive.
+/// Comparable to the `compute_lagrange_update` method.
+fn compute_motor_lagrange_update(
+    model: &MotorModel,
+    position_error: f32,
+    velocity_error: f32,
+    max_torque_or_force: f32,
+    w_sum: f32,
+    dt: f32,
+) -> Option<f32> {
+    let target_velocity_change = match model {
+        MotorModel::SpringDamper {
+            frequency,
+            damping_ratio,
+        } => {
+            // Implicit Euler formulation for stable spring-damper behavior.
+            let omega = TAU * frequency;
+            let omega_sq = omega * omega;
+            let two_zeta_omega = 2.0 * damping_ratio * omega;
+            let inv_denominator = 1.0 / (1.0 + two_zeta_omega * dt + omega_sq * dt * dt);
+            (omega_sq * position_error + two_zeta_omega * velocity_error) * dt * inv_denominator
+        }
+        MotorModel::ForceBased { stiffness, damping } => {
+            // Velocity change = (stiffness * pos_error + damping * vel_error) * inv_mass
+            (stiffness * position_error + damping * velocity_error) * w_sum
+        }
+        MotorModel::AccelerationBased { stiffness, damping } => {
+            damping * velocity_error + stiffness * position_error * dt
+        }
+    };
+
+    let correction = target_velocity_change * dt;
+    if correction.abs() <= f32::EPSILON || w_sum <= f32::EPSILON {
+        return None;
+    }
+
+    let delta_lagrange = correction / w_sum;
+
+    // Clamp to limit instantaneous torque or force per substep.
+    let delta_lagrange = if max_torque_or_force < f32::MAX && max_torque_or_force > 0.0 {
+        let max_delta = max_torque_or_force * dt * dt;
+        delta_lagrange.clamp(-max_delta, max_delta)
+    } else {
+        delta_lagrange
+    };
+
+    Some(delta_lagrange)
 }

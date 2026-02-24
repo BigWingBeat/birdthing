@@ -116,7 +116,17 @@ pub fn join_bodies_and_feet(
                 commands.entity(foot).insert(FootOf::new(body));
                 commands.spawn((
                     Leg,
-                    CharacterLegConstraint::new(body, foot, 1.5, 0.1),
+                    CharacterLegConstraint {
+                        body,
+                        foot,
+                        rest_distance: 1.5,
+                        motor: MotorModel::SpringDamper {
+                            frequency: 5.0,
+                            damping_ratio: 1.0,
+                        },
+                        max_force: f32::MAX,
+                        max_torque: f32::MAX,
+                    },
                     DistanceJoint::new(body, foot).with_limits(0.0, 3.0),
                     // PrismaticJoint::new(body, foot)
                     //     .with_slider_axis(Vec3::NEG_Y)
