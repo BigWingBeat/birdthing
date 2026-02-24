@@ -118,13 +118,17 @@ impl CharacterLegConstraint {
 
         // Try to stay vertically upright
         let rotation = body.delta_rotation.0 * solver_data.body_rotation;
-        let difference = Vec3::Y.cross(rotation * Vec3::Y);
+        let difference = Vec3::Y.cross(rotation * Vec3::Y) + body.angular_velocity.with_y(0.0);
+        // let difference = rotation.to_scaled_axis() + body.angular_velocity;
 
         // From here we effectively inline `AngularConstraint::align_orientation` as we need to replace its
         // `compute_lagrange_update` method call with our own `compute_motor_lagrange_update` method
         let Some((axis, angle)) = extract_axis_angle(difference) else {
             return;
         };
+
+        // Try to stay still while upright
+        let velocity_correction = body.angular_velocity.with_y(0.0).length();
 
         // Compute generalized inverse masses
         let w_body =
@@ -139,7 +143,7 @@ impl CharacterLegConstraint {
         let Some(delta_lagrange) = compute_motor_lagrange_update(
             &self.motor,
             angle,
-            0.0,
+            velocity_correction,
             self.max_torque,
             w_body + w_foot,
             dt,
@@ -180,12 +184,16 @@ impl CharacterLegConstraint {
             foot.delta_position - body.delta_position + solver_data.center_difference;
 
         // Try to stay vertically upright
-        let mut total_correction = center_difference;
-        total_correction.y = (total_correction.y + self.rest_distance).max(0.0);
+        let mut positional_correction = center_difference;
+        positional_correction.y = (positional_correction.y + self.rest_distance).max(0.0);
 
-        let Some((axis, magnitude)) = extract_axis_angle(total_correction) else {
+        let Some((axis, magnitude)) = extract_axis_angle(positional_correction) else {
             return;
         };
+
+        // Try to stay still while upright
+        // let velocity_correction = body.linear_velocity.length();
+        let velocity_correction = 0.0;
 
         // The world-space anchor points relative to the centers of mass of the bodies.
         // In this case, the offset from the center of mass is just zero.
@@ -213,7 +221,7 @@ impl CharacterLegConstraint {
         let Some(delta_lagrange) = compute_motor_lagrange_update(
             &self.motor,
             magnitude,
-            0.0,
+            velocity_correction,
             self.max_force,
             w_body + w_foot,
             dt,
