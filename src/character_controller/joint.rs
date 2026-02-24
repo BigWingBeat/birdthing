@@ -38,6 +38,28 @@ pub struct CharacterLegConstraint {
     pub max_force: f32,
     /// `m * N`
     pub max_torque: f32,
+    pub target_velocity: Vec3,
+}
+
+impl CharacterLegConstraint {
+    pub fn new(
+        body: Entity,
+        foot: Entity,
+        rest_distance: f32,
+        motor: MotorModel,
+        max_force: f32,
+        max_torque: f32,
+    ) -> Self {
+        Self {
+            body,
+            foot,
+            rest_distance,
+            motor,
+            max_force,
+            max_torque,
+            target_velocity: Vec3::ZERO,
+        }
+    }
 }
 
 /// Solver data for the [`CharacterLegConstraint`].
@@ -183,17 +205,20 @@ impl CharacterLegConstraint {
         let center_difference =
             foot.delta_position - body.delta_position + solver_data.center_difference;
 
+        // Input-driven horizontal movement
+        let velocity_correction =
+            self.target_velocity.with_y(body.linear_velocity.y) - body.linear_velocity;
+
         // Try to stay vertically upright
         let mut positional_correction = center_difference;
         positional_correction.y = (positional_correction.y + self.rest_distance).max(0.0);
+        positional_correction += velocity_correction;
 
         let Some((axis, magnitude)) = extract_axis_angle(positional_correction) else {
             return;
         };
 
-        // Try to stay still while upright
-        // let velocity_correction = body.linear_velocity.length();
-        let velocity_correction = 0.0;
+        let velocity_correction = velocity_correction.length();
 
         // The world-space anchor points relative to the centers of mass of the bodies.
         // In this case, the offset from the center of mass is just zero.

@@ -41,6 +41,9 @@ impl FootOf {
 #[derive(Component)]
 struct Leg;
 
+#[derive(Component)]
+struct LegJoint(Entity);
+
 #[derive(Debug, InputAction)]
 #[action_output(Vec2)]
 pub struct Walk;
@@ -113,31 +116,36 @@ pub fn join_bodies_and_feet(
                 } else {
                     info!("found foot and body");
                 }
-                commands.entity(foot).insert(FootOf::new(body));
-                commands.spawn((
-                    Leg,
-                    CharacterLegConstraint {
-                        body,
-                        foot,
-                        rest_distance: 1.5,
-                        motor: MotorModel::SpringDamper {
-                            frequency: 5.0,
-                            damping_ratio: 1.0,
-                        },
-                        max_force: f32::MAX,
-                        max_torque: f32::MAX,
-                    },
-                    DistanceJoint::new(body, foot).with_limits(0.0, 3.0),
-                    // PrismaticJoint::new(body, foot)
-                    //     .with_slider_axis(Vec3::NEG_Y)
-                    //     .with_limits(0.0, 3.0)
-                    //     .with_limit_compliance(10.0),
-                    // .with_motor(
-                    //     LinearMotor::default()
-                    //         .with_max_force(2.0)
-                    //         .with_target_position(1.25),
-                    // ),
-                ));
+                commands
+                    .entity(foot)
+                    .insert((Friction::new(10.0), FootOf::new(body)));
+                let joint = commands
+                    .spawn((
+                        Leg,
+                        CharacterLegConstraint::new(
+                            body,
+                            foot,
+                            1.5,
+                            MotorModel::SpringDamper {
+                                frequency: 5.0,
+                                damping_ratio: 1.0,
+                            },
+                            f32::MAX,
+                            f32::MAX,
+                        ),
+                        DistanceJoint::new(body, foot).with_limits(0.0, 3.0),
+                        // PrismaticJoint::new(body, foot)
+                        //     .with_slider_axis(Vec3::NEG_Y)
+                        //     .with_limits(0.0, 3.0)
+                        //     .with_limit_compliance(10.0),
+                        // .with_motor(
+                        //     LinearMotor::default()
+                        //         .with_max_force(2.0)
+                        //         .with_target_position(1.25),
+                        // ),
+                    ))
+                    .id();
+                commands.entity(body).insert(LegJoint(joint));
                 found_body = true;
             }
         }
@@ -165,19 +173,23 @@ fn cease_walk(walk: On<Complete<Walk>>, mut accumulator: Query<&mut AccumulatedI
 }
 
 fn process_input(
-    mut controllers: Query<(
-        &AccumulatedInput,
-        &Transform,
-        Forces,
-        &ColliderMassProperties,
-        Option<&CharacterLookHint>,
-    )>,
-    look_hint_transform: Query<&Transform>,
+    controllers: Query<
+        (
+            &AccumulatedInput,
+            &Transform,
+            &LegJoint,
+            Option<&CharacterLookHint>,
+        ),
+        Without<Leg>,
+    >,
+    mut joints: Query<&mut CharacterLegConstraint, With<Leg>>,
+    look_hint_transform: Query<&Transform, Without<Leg>>,
 ) {
-    for (input, transform, mut forces, mass, look_hint) in controllers.iter_mut() {
-        if input.walk.length_squared() <= f32::EPSILON {
+    for (input, transform, joint, look_hint) in controllers.iter() {
+        let Ok(mut joint) = joints.get_mut(joint.0) else {
+            warn!("LegJoint points to entity without CharacterLegConstraint");
             continue;
-        }
+        };
 
         // `LookHintForCharacters` requires `Transform` so this unwrap should always succeed
         let look_hint = look_hint
@@ -190,15 +202,6 @@ fn process_input(
         let speed = 8.0;
         let target = direction.normalize_or_zero() * speed;
 
-        let current = forces.linear_velocity().with_y(0.0);
-
-        let delta = (target - current).normalize_or_zero() * speed;
-
-        // Time in seconds to go from current velocity to target velocity
-        let accel_time = 0.2;
-        let accel = delta / accel_time;
-        let force = accel * mass.mass;
-
-        forces.apply_force(force);
+        joint.target_velocity = target;
     }
 }
