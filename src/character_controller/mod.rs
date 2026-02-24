@@ -203,5 +203,6 @@ fn process_input(
         let target = direction.normalize_or_zero() * speed;
 
         joint.target_velocity = target;
+        joint.target_forward = *look_hint.forward();
     }
 }

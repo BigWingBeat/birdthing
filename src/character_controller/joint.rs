@@ -9,7 +9,7 @@ use avian3d::{
             },
         },
     },
-    math::TAU,
+    math::{PI, TAU},
     prelude::*,
 };
 use bevy::{ecs::entity::MapEntities, prelude::*};
@@ -39,6 +39,7 @@ pub struct CharacterLegConstraint {
     /// `m * N`
     pub max_torque: f32,
     pub target_velocity: Vec3,
+    pub target_forward: Vec3,
 }
 
 impl CharacterLegConstraint {
@@ -58,6 +59,7 @@ impl CharacterLegConstraint {
             max_force,
             max_torque,
             target_velocity: Vec3::ZERO,
+            target_forward: Vec3::NEG_Z,
         }
     }
 }
@@ -139,9 +141,14 @@ impl CharacterLegConstraint {
         //     .xyz();
 
         // Try to stay vertically upright
+        // let velocity = Quat::from_scaled_axis(body.angular_velocity);
         let rotation = body.delta_rotation.0 * solver_data.body_rotation;
-        let difference = Vec3::Y.cross(rotation * Vec3::Y) + body.angular_velocity.with_y(0.0);
-        // let difference = rotation.to_scaled_axis() + body.angular_velocity;
+
+        let target = Quat::look_to_rh(self.target_forward, Vec3::Y);
+        let rotation_difference = rotation * target;
+
+        // let difference = rotation_difference.to_scaled_axis();
+        let difference = rotation_difference.to_scaled_axis() + body.angular_velocity;
 
         // From here we effectively inline `AngularConstraint::align_orientation` as we need to replace its
         // `compute_lagrange_update` method call with our own `compute_motor_lagrange_update` method
@@ -149,8 +156,13 @@ impl CharacterLegConstraint {
             return;
         };
 
+        // let angle = rotation_difference.to_axis_angle().1;
+
+        // info!("axis: {axis}, angle: {}", angle.to_degrees());
+
         // Try to stay still while upright
-        let velocity_correction = body.angular_velocity.with_y(0.0).length();
+        let velocity_correction = body.angular_velocity.length();
+        // let velocity_correction = 0.0;
 
         // Compute generalized inverse masses
         let w_body =
@@ -161,6 +173,8 @@ impl CharacterLegConstraint {
         // Wrap position error to [-PI, PI] for shortest path rotation.
         // let raw_error = motor.target_position - current_angle;
         // let position_error = (raw_error + PI).rem_euclid(TAU) - PI;
+        let angle = (angle + PI).rem_euclid(TAU) - PI;
+        // let velocity_correction = (velocity_correction + PI).rem_euclid(TAU) - PI;
 
         let Some(delta_lagrange) = compute_motor_lagrange_update(
             &self.motor,
