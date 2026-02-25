@@ -1,3 +1,3 @@
 fn main() {
-    jamthing::main()
+    birdthing::main()
 }

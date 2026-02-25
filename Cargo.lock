@@ -1902,6 +1902,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "birdthing"
+version = "0.1.0"
+dependencies = [
+ "avian3d",
+ "avian_pickup",
+ "bevy",
+ "bevy-inspector-egui",
+ "bevy_enhanced_input",
+ "bevy_skein",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3541,18 +3553,6 @@ name = "itoa"
 version = "1.0.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92ecc6618181def0457392ccd0ee51198e065e016d1d527a7ac1b6dc7c1f09d2"
-
-[[package]]
-name = "jamthing"
-version = "0.1.0"
-dependencies = [
- "avian3d",
- "avian_pickup",
- "bevy",
- "bevy-inspector-egui",
- "bevy_enhanced_input",
- "bevy_skein",
-]
 
 [[package]]
 name = "jni"
